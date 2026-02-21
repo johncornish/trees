@@ -1,261 +1,244 @@
-package graph
+package graph_test
 
 import (
-	"fmt"
 	"testing"
+	"time"
+
+	"trees/graph"
 )
 
 func TestNewGraph(t *testing.T) {
-	g := New()
+	g := graph.New()
 	if g == nil {
-		t.Fatal("expected non-nil graph")
+		t.Fatal("New() returned nil")
 	}
-	if len(g.Evidence) != 0 {
-		t.Errorf("expected empty evidence map, got %d", len(g.Evidence))
+	if len(g.Repos) != 0 {
+		t.Errorf("expected empty Repos, got %d", len(g.Repos))
 	}
-	if len(g.Claims) != 0 {
-		t.Errorf("expected empty claims map, got %d", len(g.Claims))
-	}
-	if len(g.Edges) != 0 {
-		t.Errorf("expected empty edges, got %d", len(g.Edges))
+	if len(g.TestRuns) != 0 {
+		t.Errorf("expected empty TestRuns, got %d", len(g.TestRuns))
 	}
 }
 
-func TestAddEvidence(t *testing.T) {
-	g := New()
-	ev := g.AddEvidence("/home/user/project/main.go", "1-3,7,13-70", "abc123def456")
-
-	if ev.ID == "" {
-		t.Fatal("expected non-empty ID")
+func TestRegisterRepo(t *testing.T) {
+	g := graph.New()
+	repo := g.RegisterRepo("johncornish/trees", "/home/johncornish/workspace/trees")
+	if repo == nil {
+		t.Fatal("RegisterRepo returned nil for valid inputs")
 	}
-	if ev.FilePath != "/home/user/project/main.go" {
-		t.Errorf("expected file path %q, got %q", "/home/user/project/main.go", ev.FilePath)
+	if repo.Slug != "johncornish/trees" {
+		t.Errorf("expected slug %q, got %q", "johncornish/trees", repo.Slug)
 	}
-	if ev.LineRef != "1-3,7,13-70" {
-		t.Errorf("expected line ref %q, got %q", "1-3,7,13-70", ev.LineRef)
+	if repo.LocalPath != "/home/johncornish/workspace/trees" {
+		t.Errorf("expected localPath %q, got %q", "/home/johncornish/workspace/trees", repo.LocalPath)
 	}
-	if ev.GitCommit != "abc123def456" {
-		t.Errorf("expected git commit %q, got %q", "abc123def456", ev.GitCommit)
+	if repo.CreatedAt.IsZero() {
+		t.Error("expected CreatedAt to be set")
 	}
-	if ev.CreatedAt.IsZero() {
-		t.Error("expected non-zero created_at")
-	}
-	if _, ok := g.Evidence[ev.ID]; !ok {
-		t.Error("expected evidence to be stored in graph")
+	if !repo.LastTestRun.IsZero() {
+		t.Error("expected LastTestRun to be zero initially")
 	}
 }
 
-func TestAddEvidenceRequiresGitCommit(t *testing.T) {
-	g := New()
-	ev := g.AddEvidence("/home/user/project/main.go", "1-3", "")
-
-	if ev != nil {
-		t.Error("expected nil for empty git commit")
+func TestRegisterRepoRequiresNonEmptySlug(t *testing.T) {
+	g := graph.New()
+	repo := g.RegisterRepo("", "/home/johncornish/workspace/trees")
+	if repo != nil {
+		t.Error("RegisterRepo should return nil for empty slug")
 	}
 }
 
-func TestAddEvidenceRequiresAbsolutePath(t *testing.T) {
-	g := New()
-	ev := g.AddEvidence("relative/path.go", "1-3", "abc123")
-
-	if ev != nil {
-		t.Error("expected nil for relative path")
+func TestRegisterRepoRequiresAbsolutePath(t *testing.T) {
+	g := graph.New()
+	repo := g.RegisterRepo("johncornish/trees", "relative/path")
+	if repo != nil {
+		t.Error("RegisterRepo should return nil for relative path")
 	}
 }
 
-func TestAddClaim(t *testing.T) {
-	g := New()
-	claim := g.AddClaim("The authentication module validates tokens correctly")
-
-	if claim.ID == "" {
-		t.Fatal("expected non-empty ID")
-	}
-	if claim.Content != "The authentication module validates tokens correctly" {
-		t.Errorf("expected content %q, got %q", "The authentication module validates tokens correctly", claim.Content)
-	}
-	if claim.CreatedAt.IsZero() {
-		t.Error("expected non-zero created_at")
-	}
-	if _, ok := g.Claims[claim.ID]; !ok {
-		t.Error("expected claim to be stored in graph")
+func TestRegisterRepoRequiresNonEmptyPath(t *testing.T) {
+	g := graph.New()
+	repo := g.RegisterRepo("johncornish/trees", "")
+	if repo != nil {
+		t.Error("RegisterRepo should return nil for empty path")
 	}
 }
 
-func TestLinkEvidenceToClaim(t *testing.T) {
-	g := New()
-	claim := g.AddClaim("Auth works")
-	ev := g.AddEvidence("/home/user/auth.go", "10-25", "abc123")
-
-	err := g.LinkEvidence(claim.ID, ev.ID)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+func TestGetRepo(t *testing.T) {
+	g := graph.New()
+	g.RegisterRepo("johncornish/trees", "/home/johncornish/workspace/trees")
+	repo := g.GetRepo("johncornish/trees")
+	if repo == nil {
+		t.Fatal("GetRepo returned nil for registered repo")
 	}
-
-	if len(g.Edges) != 1 {
-		t.Fatalf("expected 1 edge, got %d", len(g.Edges))
-	}
-	if g.Edges[0].ClaimID != claim.ID {
-		t.Errorf("expected claim ID %q, got %q", claim.ID, g.Edges[0].ClaimID)
-	}
-	if g.Edges[0].EvidenceID != ev.ID {
-		t.Errorf("expected evidence ID %q, got %q", ev.ID, g.Edges[0].EvidenceID)
+	if repo.Slug != "johncornish/trees" {
+		t.Errorf("expected slug %q, got %q", "johncornish/trees", repo.Slug)
 	}
 }
 
-func TestLinkEvidenceInvalidClaim(t *testing.T) {
-	g := New()
-	ev := g.AddEvidence("/home/user/auth.go", "10-25", "abc123")
-
-	err := g.LinkEvidence("nonexistent", ev.ID)
-	if err == nil {
-		t.Error("expected error for nonexistent claim")
+func TestGetRepoNotFound(t *testing.T) {
+	g := graph.New()
+	repo := g.GetRepo("nonexistent/repo")
+	if repo != nil {
+		t.Error("GetRepo should return nil for unregistered repo")
 	}
 }
 
-func TestLinkEvidenceInvalidEvidence(t *testing.T) {
-	g := New()
-	claim := g.AddClaim("Auth works")
+func TestListRepos(t *testing.T) {
+	g := graph.New()
+	repos := g.ListRepos()
+	if len(repos) != 0 {
+		t.Errorf("expected empty list, got %d repos", len(repos))
+	}
 
-	err := g.LinkEvidence(claim.ID, "nonexistent")
-	if err == nil {
-		t.Error("expected error for nonexistent evidence")
+	g.RegisterRepo("johncornish/trees", "/home/johncornish/workspace/trees")
+	g.RegisterRepo("johncornish/other", "/home/johncornish/workspace/other")
+	repos = g.ListRepos()
+	if len(repos) != 2 {
+		t.Errorf("expected 2 repos, got %d", len(repos))
 	}
 }
 
-func TestGetEvidenceForClaim(t *testing.T) {
-	g := New()
-	claim := g.AddClaim("Auth works")
-	ev1 := g.AddEvidence("/home/user/auth.go", "10-25", "abc123")
-	ev2 := g.AddEvidence("/home/user/auth_test.go", "1-50", "abc123")
-	g.AddEvidence("/home/user/unrelated.go", "1-5", "abc123") // not linked
+func TestAddTestRun(t *testing.T) {
+	g := graph.New()
+	g.RegisterRepo("johncornish/trees", "/home/johncornish/workspace/trees")
 
-	g.LinkEvidence(claim.ID, ev1.ID)
-	g.LinkEvidence(claim.ID, ev2.ID)
-
-	evidence := g.GetEvidenceForClaim(claim.ID)
-	if len(evidence) != 2 {
-		t.Fatalf("expected 2 evidence nodes, got %d", len(evidence))
+	results := []graph.TestResult{
+		{Name: "TestFoo", Package: "trees/graph", Passed: true},
+		{Name: "TestBar", Package: "trees/graph", Passed: false},
 	}
+	coverage := map[string]float64{"trees/graph": 0.75}
 
-	ids := map[string]bool{}
-	for _, e := range evidence {
-		ids[e.ID] = true
+	run := g.AddTestRun("johncornish/trees", "abc123", results, coverage)
+	if run == nil {
+		t.Fatal("AddTestRun returned nil for valid inputs")
 	}
-	if !ids[ev1.ID] || !ids[ev2.ID] {
-		t.Error("expected both linked evidence nodes")
+	if run.ID == "" {
+		t.Error("expected non-empty ID")
 	}
-}
-
-func TestGetEvidenceByID(t *testing.T) {
-	g := New()
-	ev := g.AddEvidence("/home/user/main.go", "1-10", "abc123")
-
-	found := g.GetEvidence(ev.ID)
-	if found == nil {
-		t.Fatal("expected to find evidence")
+	if run.RepoSlug != "johncornish/trees" {
+		t.Errorf("expected repo slug %q, got %q", "johncornish/trees", run.RepoSlug)
 	}
-	if found.ID != ev.ID {
-		t.Errorf("expected ID %q, got %q", ev.ID, found.ID)
+	if run.CommitHash != "abc123" {
+		t.Errorf("expected commit %q, got %q", "abc123", run.CommitHash)
+	}
+	if run.RecordedAt.IsZero() {
+		t.Error("expected RecordedAt to be set")
+	}
+	if len(run.Results) != 2 {
+		t.Errorf("expected 2 results, got %d", len(run.Results))
+	}
+	if run.Coverage["trees/graph"] != 0.75 {
+		t.Errorf("expected coverage 0.75, got %f", run.Coverage["trees/graph"])
 	}
 }
 
-func TestGetEvidenceByIDNotFound(t *testing.T) {
-	g := New()
-	found := g.GetEvidence("nonexistent")
-	if found != nil {
-		t.Error("expected nil for nonexistent evidence")
+func TestAddTestRunRequiresRegisteredRepo(t *testing.T) {
+	g := graph.New()
+	run := g.AddTestRun("nonexistent/repo", "abc123", nil, nil)
+	if run != nil {
+		t.Error("AddTestRun should return nil for unregistered repo")
 	}
 }
 
-func TestGetClaimByID(t *testing.T) {
-	g := New()
-	claim := g.AddClaim("test claim")
-
-	found := g.GetClaim(claim.ID)
-	if found == nil {
-		t.Fatal("expected to find claim")
-	}
-	if found.ID != claim.ID {
-		t.Errorf("expected ID %q, got %q", claim.ID, found.ID)
+func TestAddTestRunRequiresNonEmptyCommit(t *testing.T) {
+	g := graph.New()
+	g.RegisterRepo("johncornish/trees", "/home/johncornish/workspace/trees")
+	run := g.AddTestRun("johncornish/trees", "", nil, nil)
+	if run != nil {
+		t.Error("AddTestRun should return nil for empty commit hash")
 	}
 }
 
-func TestGetClaimByIDNotFound(t *testing.T) {
-	g := New()
-	found := g.GetClaim("nonexistent")
-	if found != nil {
-		t.Error("expected nil for nonexistent claim")
+func TestAddTestRunUpdatesRepoLastTestRun(t *testing.T) {
+	g := graph.New()
+	g.RegisterRepo("johncornish/trees", "/home/johncornish/workspace/trees")
+
+	before := time.Now()
+	g.AddTestRun("johncornish/trees", "abc123", nil, nil)
+	after := time.Now()
+
+	repo := g.GetRepo("johncornish/trees")
+	if repo.LastTestRun.Before(before) || repo.LastTestRun.After(after) {
+		t.Error("LastTestRun not updated correctly after AddTestRun")
 	}
 }
 
-// mockGitChecker is a test double for GitChecker
-type mockGitChecker struct {
-	changed map[string]bool // key: "commit:filepath"
-	err     error
-}
+func TestLatestTestRunForRepo(t *testing.T) {
+	g := graph.New()
+	g.RegisterRepo("johncornish/trees", "/home/johncornish/workspace/trees")
 
-func (m *mockGitChecker) HasFileChangedSince(commit, filePath string) (bool, error) {
-	if m.err != nil {
-		return false, m.err
+	latest := g.LatestTestRunForRepo("johncornish/trees")
+	if latest != nil {
+		t.Error("expected nil for repo with no test runs")
 	}
-	key := commit + ":" + filePath
-	return m.changed[key], nil
-}
 
-func TestCheckEvidenceValidWhenUnchanged(t *testing.T) {
-	g := New()
-	ev := g.AddEvidence("/home/user/auth.go", "10-25", "abc123")
+	g.AddTestRun("johncornish/trees", "abc123", nil, nil)
+	run2 := g.AddTestRun("johncornish/trees", "def456", nil, nil)
 
-	checker := &mockGitChecker{changed: map[string]bool{}}
-
-	valid, err := g.CheckEvidence(ev.ID, checker)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	latest = g.LatestTestRunForRepo("johncornish/trees")
+	if latest == nil {
+		t.Fatal("expected non-nil latest test run")
 	}
-	if !valid {
-		t.Error("expected evidence to be valid when file has not changed")
+	if latest.ID != run2.ID {
+		t.Errorf("expected latest run ID %q, got %q", run2.ID, latest.ID)
 	}
 }
 
-func TestCheckEvidenceInvalidWhenChanged(t *testing.T) {
-	g := New()
-	ev := g.AddEvidence("/home/user/auth.go", "10-25", "abc123")
-
-	checker := &mockGitChecker{
-		changed: map[string]bool{
-			"abc123:/home/user/auth.go": true,
-		},
-	}
-
-	valid, err := g.CheckEvidence(ev.ID, checker)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if valid {
-		t.Error("expected evidence to be invalid when file has changed")
+func TestLatestTestRunForRepoNotFound(t *testing.T) {
+	g := graph.New()
+	latest := g.LatestTestRunForRepo("nonexistent/repo")
+	if latest != nil {
+		t.Error("expected nil for unregistered repo")
 	}
 }
 
-func TestCheckEvidenceNotFound(t *testing.T) {
-	g := New()
-	checker := &mockGitChecker{changed: map[string]bool{}}
+func TestTestRunsForRepo(t *testing.T) {
+	g := graph.New()
+	g.RegisterRepo("johncornish/trees", "/home/johncornish/workspace/trees")
 
-	_, err := g.CheckEvidence("nonexistent", checker)
-	if err == nil {
-		t.Error("expected error for nonexistent evidence")
+	runs := g.TestRunsForRepo("johncornish/trees")
+	if len(runs) != 0 {
+		t.Errorf("expected empty list, got %d runs", len(runs))
+	}
+
+	run1 := g.AddTestRun("johncornish/trees", "abc123", nil, nil)
+	run2 := g.AddTestRun("johncornish/trees", "def456", nil, nil)
+
+	runs = g.TestRunsForRepo("johncornish/trees")
+	if len(runs) != 2 {
+		t.Errorf("expected 2 runs, got %d", len(runs))
+	}
+	// Should be sorted ascending by RecordedAt
+	if runs[0].ID != run1.ID {
+		t.Errorf("expected first run ID %q, got %q", run1.ID, runs[0].ID)
+	}
+	if runs[1].ID != run2.ID {
+		t.Errorf("expected second run ID %q, got %q", run2.ID, runs[1].ID)
 	}
 }
 
-func TestCheckEvidenceGitError(t *testing.T) {
-	g := New()
-	ev := g.AddEvidence("/home/user/auth.go", "10-25", "abc123")
-
-	checker := &mockGitChecker{
-		err: fmt.Errorf("git not found"),
+func TestTestRunsForRepoNotFound(t *testing.T) {
+	g := graph.New()
+	runs := g.TestRunsForRepo("nonexistent/repo")
+	if len(runs) != 0 {
+		t.Errorf("expected empty list for unregistered repo, got %d", len(runs))
 	}
+}
 
-	_, err := g.CheckEvidence(ev.ID, checker)
-	if err == nil {
-		t.Error("expected error when git check fails")
+func TestTestRunsForRepoOnlyReturnsMatchingRepo(t *testing.T) {
+	g := graph.New()
+	g.RegisterRepo("johncornish/trees", "/home/johncornish/workspace/trees")
+	g.RegisterRepo("johncornish/other", "/home/johncornish/workspace/other")
+
+	g.AddTestRun("johncornish/trees", "abc123", nil, nil)
+	g.AddTestRun("johncornish/other", "def456", nil, nil)
+
+	runs := g.TestRunsForRepo("johncornish/trees")
+	if len(runs) != 1 {
+		t.Errorf("expected 1 run for trees, got %d", len(runs))
+	}
+	if runs[0].RepoSlug != "johncornish/trees" {
+		t.Errorf("unexpected repo slug %q", runs[0].RepoSlug)
 	}
 }
