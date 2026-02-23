@@ -262,9 +262,19 @@ func cmdPrecheck(args []string) error {
 		return nil // editing the violating package — allowed, this is how you fix it
 	}
 
+	// Derive a representative file path for the manual unshackling instruction.
+	// Strip module prefix to get the package dir relative to repo root.
+	violatingDir := strings.TrimPrefix(violatingPkg, moduleName+"/")
+	if violatingDir == moduleName {
+		violatingDir = "."
+	}
+
 	return fmt.Errorf(
-		"[trees-tdd] blocking edit to %s — outstanding TDD violation in %s.\nFix the violation there first (add/restore tests or revert coverage-reducing changes).",
-		pkgImportPath, violatingPkg,
+		"[trees-tdd] blocking edit to %s — outstanding TDD violation in %s.\n"+
+			"Fix the violation there first (add/restore tests or revert coverage-reducing changes).\n"+
+			"If the PostToolUse hook missed recording a clean run, clear it manually:\n"+
+			"  trees-tdd check %s/<any-file>.go",
+		pkgImportPath, violatingPkg, violatingDir,
 	)
 }
 
