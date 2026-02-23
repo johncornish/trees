@@ -226,6 +226,100 @@ func TestTestRunsForRepoNotFound(t *testing.T) {
 	}
 }
 
+func TestLatestTestRunForPackageIgnoresRunsWithoutPackageCoverage(t *testing.T) {
+	g := graph.New()
+	g.RegisterRepo("johncornish/trees", "/home/johncornish/workspace/trees")
+
+	// Simulate the bug: a prior run that only tested trees/graph, not trees/runner.
+	// LatestTestRunForRepo would return this run, causing CheckCoverageStability to
+	// silently skip because coverage["trees/runner"] is absent.
+	g.AddTestRun("johncornish/trees", "abc123",
+		[]graph.TestResult{{Name: "TestFoo", Package: "trees/graph", Passed: true}},
+		map[string]float64{"trees/graph": 0.80},
+	)
+
+	// No run has data for trees/runner, so the package-aware lookup must return nil.
+	got := g.LatestTestRunForPackage("johncornish/trees", "trees/runner")
+	if got != nil {
+		t.Error("expected nil when no run has coverage for the package")
+	}
+}
+
+func TestLatestTestRunForPackageReturnsCorrectRun(t *testing.T) {
+	g := graph.New()
+	g.RegisterRepo("johncornish/trees", "/home/johncornish/workspace/trees")
+
+	// Graph-only run (should be ignored for runner queries).
+	g.AddTestRun("johncornish/trees", "abc123",
+		[]graph.TestResult{{Name: "TestFoo", Package: "trees/graph", Passed: true}},
+		map[string]float64{"trees/graph": 0.80},
+	)
+	// Runner run — this is the one that should be returned.
+	run2 := g.AddTestRun("johncornish/trees", "def456",
+		[]graph.TestResult{{Name: "TestBar", Package: "trees/runner", Passed: true}},
+		map[string]float64{"trees/runner": 0.75},
+	)
+
+	got := g.LatestTestRunForPackage("johncornish/trees", "trees/runner")
+	if got == nil {
+		t.Fatal("expected non-nil run for trees/runner")
+	}
+	if got.ID != run2.ID {
+		t.Errorf("expected run2 (ID %q), got %q", run2.ID, got.ID)
+	}
+}
+
+func TestLatestTestRunForPackageReturnsNewest(t *testing.T) {
+	g := graph.New()
+	g.RegisterRepo("johncornish/trees", "/home/johncornish/workspace/trees")
+
+	g.AddTestRun("johncornish/trees", "abc123", nil,
+		map[string]float64{"trees/runner": 0.80},
+	)
+	run2 := g.AddTestRun("johncornish/trees", "def456", nil,
+		map[string]float64{"trees/runner": 0.75},
+	)
+
+	got := g.LatestTestRunForPackage("johncornish/trees", "trees/runner")
+	if got == nil || got.ID != run2.ID {
+		t.Errorf("expected newest run (ID %q), got %v", run2.ID, got)
+	}
+}
+
+func TestTestRunsForPackageReturnsOnlyRunsWithCoverage(t *testing.T) {
+	g := graph.New()
+	g.RegisterRepo("johncornish/trees", "/home/johncornish/workspace/trees")
+
+	// Run with only graph coverage — must not appear in runner results.
+	g.AddTestRun("johncornish/trees", "abc123", nil,
+		map[string]float64{"trees/graph": 0.80},
+	)
+	run2 := g.AddTestRun("johncornish/trees", "def456", nil,
+		map[string]float64{"trees/runner": 0.75},
+	)
+	run3 := g.AddTestRun("johncornish/trees", "ghi789", nil,
+		map[string]float64{"trees/runner": 0.70},
+	)
+
+	runs := g.TestRunsForPackage("johncornish/trees", "trees/runner")
+	if len(runs) != 2 {
+		t.Fatalf("expected 2 runs for trees/runner, got %d", len(runs))
+	}
+	if runs[0].ID != run2.ID || runs[1].ID != run3.ID {
+		t.Error("runs not in ascending order or wrong runs returned")
+	}
+}
+
+func TestTestRunsForPackageEmpty(t *testing.T) {
+	g := graph.New()
+	g.RegisterRepo("johncornish/trees", "/home/johncornish/workspace/trees")
+
+	runs := g.TestRunsForPackage("johncornish/trees", "trees/runner")
+	if len(runs) != 0 {
+		t.Errorf("expected empty, got %d", len(runs))
+	}
+}
+
 func TestTestRunsForRepoOnlyReturnsMatchingRepo(t *testing.T) {
 	g := graph.New()
 	g.RegisterRepo("johncornish/trees", "/home/johncornish/workspace/trees")

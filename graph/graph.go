@@ -99,6 +99,28 @@ func (g *Graph) LatestTestRunForRepo(slug string) *TestRun {
 	return runs[len(runs)-1]
 }
 
+// LatestTestRunForPackage returns the most recent run for the repo that
+// contains coverage data for pkg, or nil if no such run exists.
+func (g *Graph) LatestTestRunForPackage(slug, pkg string) *TestRun {
+	runs := g.TestRunsForPackage(slug, pkg)
+	if len(runs) == 0 {
+		return nil
+	}
+	return runs[len(runs)-1]
+}
+
+// TestRunsForPackage returns all runs for the repo that have coverage data
+// for pkg, sorted ascending by RecordedAt.
+func (g *Graph) TestRunsForPackage(slug, pkg string) []*TestRun {
+	var runs []*TestRun
+	for _, r := range g.TestRunsForRepo(slug) {
+		if _, ok := r.Coverage[pkg]; ok {
+			runs = append(runs, r)
+		}
+	}
+	return runs
+}
+
 func (g *Graph) TestRunsForRepo(slug string) []*TestRun {
 	var runs []*TestRun
 	for _, r := range g.TestRuns {

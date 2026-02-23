@@ -15,7 +15,7 @@ import (
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "usage: trees-tdd <command> [args]")
-		fmt.Fprintln(os.Stderr, "commands: register, check")
+		fmt.Fprintln(os.Stderr, "commands: register, check, precheck, install-hooks")
 		os.Exit(1)
 	}
 
@@ -29,6 +29,16 @@ func main() {
 		if err := cmdCheck(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err.Error())
 			os.Exit(2)
+		}
+	case "precheck":
+		if err := cmdPrecheck(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err.Error())
+			os.Exit(2)
+		}
+	case "install-hooks":
+		if err := cmdInstallHooks(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "[trees-tdd] install-hooks error: %v\n", err)
+			os.Exit(1)
 		}
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", os.Args[1])
@@ -168,7 +178,7 @@ func cmdCheck(args []string) error {
 		pkgImportPath = moduleName + "/" + pkgDir
 	}
 
-	previousRun := s.Graph().LatestTestRunForRepo(slug)
+	previousRun := s.Graph().LatestTestRunForPackage(slug, pkgImportPath)
 
 	var newRun *graph.TestRun
 	s.WithGraph(func(g *graph.Graph) {
@@ -200,6 +210,62 @@ func cmdCheck(args []string) error {
 	cov := coverage[pkgImportPath]
 	fmt.Printf("[trees-tdd] %s: %d passed, %d failed, coverage %.1f%%\n",
 		pkgDir, passed, failed, cov*100)
+	return nil
+}
+
+func cmdPrecheck(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: trees-tdd precheck <file-path>")
+	}
+	filePath := args[0]
+
+	if !strings.HasSuffix(filePath, ".go") {
+		return nil
+	}
+
+	repoRoot, err := detectRepoRoot()
+	if err != nil {
+		return nil
+	}
+	slug, err := detectRepoSlug(repoRoot)
+	if err != nil {
+		return nil
+	}
+
+	s, err := store.New(stateFilePath())
+	if err != nil {
+		return nil
+	}
+
+	if s.Graph().GetRepo(slug) == nil {
+		return nil
+	}
+
+	absFile := filePath
+	if !filepath.IsAbs(absFile) {
+		wd, _ := os.Getwd()
+		absFile = filepath.Join(wd, filePath)
+	}
+	pkgDir := packageDirForFile(repoRoot, absFile)
+	moduleName := detectModuleName(repoRoot)
+	pkgImportPath := moduleName
+	if pkgDir != "." {
+		pkgImportPath = moduleName + "/" + pkgDir
+	}
+
+	runs := s.Graph().TestRunsForPackage(slug, pkgImportPath)
+	if len(runs) < 2 {
+		return nil // not enough history to derive a violation
+	}
+	prev := runs[len(runs)-2]
+	latest := runs[len(runs)-1]
+
+	if err := graph.CheckRedGreenDiscipline(prev, latest); err != nil {
+		return fmt.Errorf("[trees-tdd] blocking edit — unresolved TDD violation from previous run:\n%w", err)
+	}
+	if err := graph.CheckCoverageStability(prev, latest, pkgImportPath); err != nil {
+		return fmt.Errorf("[trees-tdd] blocking edit — unresolved TDD violation from previous run:\n%w", err)
+	}
 	return nil
 }
 
