@@ -241,6 +241,11 @@ func cmdPrecheck(args []string) error {
 		return nil
 	}
 
+	violatingPkg := s.Graph().FindViolatingPackage(slug)
+	if violatingPkg == "" {
+		return nil // no outstanding violation — allow all edits
+	}
+
 	absFile := filePath
 	if !filepath.IsAbs(absFile) {
 		wd, _ := os.Getwd()
@@ -253,20 +258,14 @@ func cmdPrecheck(args []string) error {
 		pkgImportPath = moduleName + "/" + pkgDir
 	}
 
-	runs := s.Graph().TestRunsForPackage(slug, pkgImportPath)
-	if len(runs) < 2 {
-		return nil // not enough history to derive a violation
+	if pkgImportPath == violatingPkg {
+		return nil // editing the violating package — allowed, this is how you fix it
 	}
-	prev := runs[len(runs)-2]
-	latest := runs[len(runs)-1]
 
-	if err := graph.CheckRedGreenDiscipline(prev, latest); err != nil {
-		return fmt.Errorf("[trees-tdd] blocking edit — unresolved TDD violation from previous run:\n%w", err)
-	}
-	if err := graph.CheckCoverageStability(prev, latest, pkgImportPath); err != nil {
-		return fmt.Errorf("[trees-tdd] blocking edit — unresolved TDD violation from previous run:\n%w", err)
-	}
-	return nil
+	return fmt.Errorf(
+		"[trees-tdd] blocking edit to %s — outstanding TDD violation in %s.\nFix the violation there first (add/restore tests or revert coverage-reducing changes).",
+		pkgImportPath, violatingPkg,
+	)
 }
 
 func detectRepoRoot() (string, error) {

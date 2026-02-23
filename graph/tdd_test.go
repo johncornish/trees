@@ -20,6 +20,61 @@ func makeTestRun(results []graph.TestResult, coverage map[string]float64) *graph
 	}
 }
 
+// -- FindViolatingPackage tests --
+
+func TestFindViolatingPackageNone(t *testing.T) {
+	g := graph.New()
+	g.RegisterRepo("r/r", "/r")
+	g.AddTestRun("r/r", "abc", allGreen("trees/graph"), cov("trees/graph", 0.80))
+	g.AddTestRun("r/r", "def", allGreen("trees/graph"), cov("trees/graph", 0.85))
+
+	if pkg := g.FindViolatingPackage("r/r"); pkg != "" {
+		t.Errorf("expected no violation, got %q", pkg)
+	}
+}
+
+func TestFindViolatingPackageCoverageDrop(t *testing.T) {
+	g := graph.New()
+	g.RegisterRepo("r/r", "/r")
+	g.AddTestRun("r/r", "abc", allGreen("trees/runner"), cov("trees/runner", 0.80))
+	g.AddTestRun("r/r", "def", allGreen("trees/runner"), cov("trees/runner", 0.60))
+
+	if pkg := g.FindViolatingPackage("r/r"); pkg != "trees/runner" {
+		t.Errorf("expected trees/runner, got %q", pkg)
+	}
+}
+
+func TestFindViolatingPackageDifferentPackagesNoViolation(t *testing.T) {
+	g := graph.New()
+	g.RegisterRepo("r/r", "/r")
+	// graph run, then runner run — different packages, no violation within either
+	g.AddTestRun("r/r", "abc", allGreen("trees/graph"), cov("trees/graph", 0.80))
+	g.AddTestRun("r/r", "def", allGreen("trees/runner"), cov("trees/runner", 0.75))
+
+	if pkg := g.FindViolatingPackage("r/r"); pkg != "" {
+		t.Errorf("expected no violation, got %q", pkg)
+	}
+}
+
+func TestFindViolatingPackageOnlyOneRun(t *testing.T) {
+	g := graph.New()
+	g.RegisterRepo("r/r", "/r")
+	g.AddTestRun("r/r", "abc", allGreen("trees/runner"), cov("trees/runner", 0.80))
+
+	if pkg := g.FindViolatingPackage("r/r"); pkg != "" {
+		t.Errorf("expected no violation with only one run, got %q", pkg)
+	}
+}
+
+// helpers for building test runs concisely
+func allGreen(pkg string) []graph.TestResult {
+	return []graph.TestResult{{Name: "TestSomething", Package: pkg, Passed: true}}
+}
+
+func cov(pkg string, ratio float64) map[string]float64 {
+	return map[string]float64{pkg: ratio}
+}
+
 // -- CommonParentPackage tests --
 
 func TestCommonParentPackageSingleFile(t *testing.T) {

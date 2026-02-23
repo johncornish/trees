@@ -50,6 +50,40 @@ func commonPrefix(a, b string) string {
 	return strings.Join(common, "/")
 }
 
+// FindViolatingPackage scans all packages ever tested for the repo and
+// returns the import path of the most recently violated one, or "" if none.
+// A package is "violating" if its latest two runs fail CheckRedGreenDiscipline
+// or CheckCoverageStability.
+func (g *Graph) FindViolatingPackage(slug string) string {
+	// Collect every package seen across all runs.
+	packages := map[string]bool{}
+	for _, r := range g.TestRunsForRepo(slug) {
+		for pkg := range r.Coverage {
+			packages[pkg] = true
+		}
+	}
+
+	var latestViolation TestRun
+	violatingPkg := ""
+
+	for pkg := range packages {
+		runs := g.TestRunsForPackage(slug, pkg)
+		if len(runs) < 2 {
+			continue
+		}
+		prev := runs[len(runs)-2]
+		latest := runs[len(runs)-1]
+		if CheckRedGreenDiscipline(prev, latest) != nil ||
+			CheckCoverageStability(prev, latest, pkg) != nil {
+			if violatingPkg == "" || latest.RecordedAt.After(latestViolation.RecordedAt) {
+				latestViolation = *latest
+				violatingPkg = pkg
+			}
+		}
+	}
+	return violatingPkg
+}
+
 // CheckRedGreenDiscipline implements Rule 1.
 // If previousRun had any failures, count tests that went failing->passing.
 // Return error if more than one test transitioned.
