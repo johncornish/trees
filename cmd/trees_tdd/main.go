@@ -3,47 +3,54 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"trees/graph"
+	"trees/runner"
+	"trees/service"
 	"trees/store"
 )
 
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: trees-tdd <command> [args]")
-		fmt.Fprintln(os.Stderr, "commands: register, check, precheck, install-hooks")
-		os.Exit(1)
-	}
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
 
-	switch os.Args[1] {
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) < 1 {
+		fmt.Fprintln(stderr, "usage: trees-tdd <command> [args]")
+		fmt.Fprintln(stderr, "commands: register, check, precheck, install-hooks")
+		return 1
+	}
+	switch args[0] {
 	case "register":
-		if err := cmdRegister(os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "[trees-tdd] register error: %v\n", err)
-			os.Exit(1)
+		if err := cmdRegister(args[1:], stdout, stderr); err != nil {
+			fmt.Fprintf(stderr, "[trees-tdd] register error: %v\n", err)
+			return 1
 		}
 	case "check":
-		if err := cmdCheck(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, err.Error())
-			os.Exit(2)
+		if err := cmdCheck(args[1:], stdout, stderr); err != nil {
+			fmt.Fprintln(stderr, err.Error())
+			return 2
 		}
 	case "precheck":
-		if err := cmdPrecheck(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, err.Error())
-			os.Exit(2)
+		if err := cmdPrecheck(args[1:], stdout, stderr); err != nil {
+			fmt.Fprintln(stderr, err.Error())
+			return 2
 		}
 	case "install-hooks":
-		if err := cmdInstallHooks(os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "[trees-tdd] install-hooks error: %v\n", err)
-			os.Exit(1)
+		if err := cmdInstallHooks(args[1:], stdout, stderr); err != nil {
+			fmt.Fprintf(stderr, "[trees-tdd] install-hooks error: %v\n", err)
+			return 1
 		}
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q\n", os.Args[1])
-		os.Exit(1)
+		fmt.Fprintf(stderr, "unknown command %q\n", args[0])
+		return 1
 	}
+	return 0
 }
 
 func stateFilePath() string {
@@ -57,8 +64,9 @@ func stateFilePath() string {
 	return filepath.Join(home, ".trees", "state.json")
 }
 
-func cmdRegister(args []string) error {
+func cmdRegister(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("register", flag.ContinueOnError)
+	fs.SetOutput(stderr)
 	slug := fs.String("slug", "", "repo slug (auto-detected from git remote if omitted)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -90,11 +98,11 @@ func cmdRegister(args []string) error {
 		return fmt.Errorf("saving state: %w", err)
 	}
 
-	fmt.Printf("registered repo %q at %s\n", *slug, repoRoot)
+	fmt.Fprintf(stdout, "registered repo %q at %s\n", *slug, repoRoot)
 	return nil
 }
 
-func cmdCheck(args []string) error {
+func cmdCheck(args []string, stdout, stderr io.Writer) error {
 	if len(args) < 1 {
 		return fmt.Errorf("usage: trees-tdd check <file-path>")
 	}
@@ -119,101 +127,56 @@ func cmdCheck(args []string) error {
 
 	s, err := store.New(stateFilePath())
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[trees-tdd] warning: could not open state: %v\n", err)
+		fmt.Fprintf(stderr, "[trees-tdd] warning: could not open state: %v\n", err)
 		return nil
 	}
 
-	g := s.Graph()
-	if g.GetRepo(slug) == nil {
-		fmt.Fprintf(os.Stderr, "[trees-tdd] warning: repo %q not registered. Run: trees-tdd register\n", slug)
+	if s.Graph().GetRepo(slug) == nil {
+		fmt.Fprintf(stderr, "[trees-tdd] warning: repo %q not registered. Run: trees-tdd register\n", slug)
 		return nil
 	}
 
 	commitHash, err := detectCommit(repoRoot)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[trees-tdd] warning: could not detect commit: %v\n", err)
+		fmt.Fprintf(stderr, "[trees-tdd] warning: could not detect commit: %v\n", err)
 		commitHash = "unknown"
 	}
 
-	// Resolve file path to absolute, then determine package dir
+	// Resolve file path to absolute
 	absFile := filePath
 	if !filepath.IsAbs(absFile) {
 		wd, _ := os.Getwd()
 		absFile = filepath.Join(wd, absFile)
 	}
-	pkgDir := packageDirForFile(repoRoot, absFile)
 
-	// Run go test
-	coverFile, err := os.CreateTemp("", "trees-tdd-cover-*.out")
-	if err != nil {
-		return fmt.Errorf("creating temp cover file: %w", err)
-	}
-	coverFile.Close()
-	defer os.Remove(coverFile.Name())
-
-	testTarget := "./" + pkgDir + "/..."
-	if pkgDir == "." {
-		testTarget = "./..."
-	}
-
-	cmd := exec.Command("go", "test", "-v", "-json", "-coverprofile="+coverFile.Name(), testTarget)
-	cmd.Dir = repoRoot
-	testOut, _ := cmd.Output() // ignore exit code — tests may fail
-
-	results, err := graph.ParseTestJSON(strings.NewReader(string(testOut)))
-	if err != nil {
-		return fmt.Errorf("parsing test output: %w", err)
-	}
-
-	coverData, _ := os.ReadFile(coverFile.Name())
-	coverage, err := graph.ParseCoverProfile(strings.NewReader(string(coverData)))
-	if err != nil {
-		coverage = map[string]float64{}
-	}
-
-	// Determine the full package import path for coverage lookup
 	moduleName := detectModuleName(repoRoot)
-	pkgImportPath := moduleName
-	if pkgDir != "." {
-		pkgImportPath = moduleName + "/" + pkgDir
+	ctx := service.GitContext{
+		RepoRoot:   repoRoot,
+		Slug:       slug,
+		CommitHash: commitHash,
+		ModuleName: moduleName,
 	}
 
-	previousRun := s.Graph().LatestTestRunForPackage(slug, pkgImportPath)
-
-	var newRun *graph.TestRun
-	s.WithGraph(func(g *graph.Graph) {
-		newRun = g.AddTestRun(slug, commitHash, results, coverage)
-	})
-	if err := s.Save(); err != nil {
-		fmt.Fprintf(os.Stderr, "[trees-tdd] warning: could not save state: %v\n", err)
+	reg := runner.NewRegistry()
+	reg.Register(runner.GoRunner{})
+	r := reg.FindRunner(absFile)
+	if r == nil {
+		return nil // no runner for this file type
 	}
 
-	// Rule 1: Red-green discipline
-	if err := graph.CheckRedGreenDiscipline(previousRun, newRun); err != nil {
+	svc := &service.CheckService{Store: s, Runner: r}
+	result, err := svc.Check(ctx, absFile)
+	if err != nil {
 		return err
 	}
 
-	// Rule 2: Coverage stability
-	if err := graph.CheckCoverageStability(previousRun, newRun, pkgImportPath); err != nil {
-		return err
-	}
-
-	passed := 0
-	failed := 0
-	for _, r := range results {
-		if r.Passed {
-			passed++
-		} else {
-			failed++
-		}
-	}
-	cov := coverage[pkgImportPath]
-	fmt.Printf("[trees-tdd] %s: %d passed, %d failed, coverage %.1f%%\n",
-		pkgDir, passed, failed, cov*100)
+	pkgDir := service.PackageDirForFile(repoRoot, absFile)
+	fmt.Fprintf(stdout, "[trees-tdd] %s: %d passed, %d failed, coverage %.1f%%\n",
+		pkgDir, result.Passed, result.Failed, result.Coverage*100)
 	return nil
 }
 
-func cmdPrecheck(args []string) error {
+func cmdPrecheck(args []string, stdout, stderr io.Writer) error {
 	if len(args) < 1 {
 		return fmt.Errorf("usage: trees-tdd precheck <file-path>")
 	}
@@ -251,12 +214,9 @@ func cmdPrecheck(args []string) error {
 		wd, _ := os.Getwd()
 		absFile = filepath.Join(wd, filePath)
 	}
-	pkgDir := packageDirForFile(repoRoot, absFile)
 	moduleName := detectModuleName(repoRoot)
-	pkgImportPath := moduleName
-	if pkgDir != "." {
-		pkgImportPath = moduleName + "/" + pkgDir
-	}
+	pkgDir := service.PackageDirForFile(repoRoot, absFile)
+	pkgImportPath := service.PackageImportPath(moduleName, pkgDir)
 
 	if pkgImportPath == violatingPkg {
 		return nil // editing the violating package — allowed, this is how you fix it
@@ -323,20 +283,6 @@ func detectCommit(repoRoot string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
-}
-
-// packageDirForFile returns the repo-root-relative directory of the file,
-// e.g. "graph" for "/repo/graph/graph.go".
-func packageDirForFile(repoRoot, absFilePath string) string {
-	rel, err := filepath.Rel(repoRoot, absFilePath)
-	if err != nil {
-		return "."
-	}
-	dir := filepath.Dir(rel)
-	if dir == "." || dir == "" {
-		return "."
-	}
-	return filepath.ToSlash(dir)
 }
 
 // detectModuleName reads go.mod to find the module name.

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,7 +88,7 @@ func upsertTreesTDD(matchers []hookMatcher, entry hookMatcher) []hookMatcher {
 	return append(matchers, entry)
 }
 
-func cmdInstallHooks(args []string) error {
+func cmdInstallHooks(args []string, stdout, stderr io.Writer) error {
 	global := len(args) > 0 && args[0] == "--global"
 
 	var settingsPath string
@@ -128,6 +129,6 @@ func cmdInstallHooks(args []string) error {
 	if global {
 		scope = "global"
 	}
-	fmt.Printf("trees-tdd hooks installed in %s settings (%s)\n", scope, settingsPath)
+	fmt.Fprintf(stdout, "trees-tdd hooks installed in %s settings (%s)\n", scope, settingsPath)
 	return nil
 }
