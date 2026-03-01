@@ -119,6 +119,24 @@ func TestCommonParentPackageRootFile(t *testing.T) {
 	}
 }
 
+// -- CheckCoveragePresent tests --
+
+func TestCheckCoveragePresentMissing(t *testing.T) {
+	run := makeTestRun(nil, map[string]float64{})
+	err := graph.CheckCoveragePresent(run, "trees/graph")
+	if err == nil {
+		t.Error("expected error when package has no coverage in run")
+	}
+}
+
+func TestCheckCoveragePresentPresent(t *testing.T) {
+	run := makeTestRun(nil, map[string]float64{"trees/graph": 0.75})
+	err := graph.CheckCoveragePresent(run, "trees/graph")
+	if err != nil {
+		t.Errorf("expected nil when coverage exists, got %v", err)
+	}
+}
+
 // -- CheckRedGreenDiscipline tests --
 
 func TestCheckRedGreenDisciplineNoPreviousRun(t *testing.T) {
@@ -242,7 +260,7 @@ func TestCheckCoverageStabilityDropped(t *testing.T) {
 }
 
 func TestCheckCoverageStabilityNoPkgInPrevious(t *testing.T) {
-	// If pkg not in previous coverage, skip
+	// Missing coverage in an all-green previous run is a violation, not a skip.
 	prev := makeTestRun([]graph.TestResult{
 		{Name: "TestFoo", Package: "trees/graph", Passed: true},
 	}, map[string]float64{})
@@ -250,7 +268,7 @@ func TestCheckCoverageStabilityNoPkgInPrevious(t *testing.T) {
 		{Name: "TestFoo", Package: "trees/graph", Passed: true},
 	}, map[string]float64{"trees/graph": 0.8})
 	err := graph.CheckCoverageStability(prev, latest, "trees/graph")
-	if err != nil {
-		t.Errorf("expected nil error when pkg not in previous coverage, got %v", err)
+	if err == nil {
+		t.Error("expected violation when pkg missing from all-green previous run's coverage")
 	}
 }

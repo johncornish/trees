@@ -129,6 +129,17 @@ func CheckRedGreenDiscipline(previousRun, latestRun *TestRun) error {
 	return nil
 }
 
+// CheckCoveragePresent returns an error if run has no coverage data for pkg.
+func CheckCoveragePresent(run *TestRun, pkg string) error {
+	if _, ok := run.Coverage[pkg]; !ok {
+		return fmt.Errorf(
+			"[trees-tdd] TDD violation: no coverage recorded for %s.\nEnsure tests exist and the package is compiled.",
+			pkg,
+		)
+	}
+	return nil
+}
+
 // CheckCoverageStability implements Rule 2.
 // If previousRun was all-green, check coverage[pkg] has not decreased.
 // If previousRun is nil or had failures: skip (return nil).
@@ -147,8 +158,10 @@ func CheckCoverageStability(previousRun, latestRun *TestRun, pkg string) error {
 
 	prevCov, ok := previousRun.Coverage[pkg]
 	if !ok {
-		// Package not in previous coverage: skip
-		return nil
+		return fmt.Errorf(
+			"[trees-tdd] TDD violation: no coverage recorded for %s in the previous run.\nRun tests with coverage before editing this package.",
+			pkg,
+		)
 	}
 
 	latestCov := latestRun.Coverage[pkg]
